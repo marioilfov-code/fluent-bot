@@ -1,2 +1,1 @@
-# one Discord user ID per line.
-# these users can use #infern and #uninfern (owners in velox.txt can too)
+752578620765241455
