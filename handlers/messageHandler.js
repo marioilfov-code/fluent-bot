@@ -2,6 +2,7 @@ const { Events } = require("discord.js");
 const { PREFIX } = require("../utils/config");
 const { isOwner, isAuthorized } = require("../utils/permissions");
 const infernStore = require("../utils/infernStore");
+const afkStore = require("../utils/afkStore");
 const { baseEmbed } = require("../utils/embeds");
 
 module.exports = function registerMessageHandler(client) {
@@ -14,6 +15,31 @@ module.exports = function registerMessageHandler(client) {
     if (message.guild && infernStore.isInferned(message.author.id)) {
       message.delete().catch(() => {});
       return;
+    }
+
+    // AFK: clear the author's own status when they post again, unless
+    // they're just re-running #afk to update their reason.
+    const isAfkCommand = message.content.toLowerCase().startsWith(`${PREFIX}afk`);
+    if (afkStore.get(message.author.id) && !isAfkCommand) {
+      afkStore.remove(message.author.id);
+      message
+        .reply({ embeds: [baseEmbed().setDescription("welcome back, I removed your afk status.")] })
+        .catch(() => {});
+    }
+
+    // AFK: let someone know if they just pinged a user who's afk.
+    for (const [, user] of message.mentions.users) {
+      if (user.id === message.author.id) continue;
+      const afk = afkStore.get(user.id);
+      if (!afk) continue;
+      const since = Math.floor(afk.since / 1000);
+      message
+        .reply({
+          embeds: [
+            baseEmbed().setDescription(`**${user.username}** is afk: **${afk.reason}** (<t:${since}:R>)`),
+          ],
+        })
+        .catch(() => {});
     }
 
     if (!message.content.startsWith(PREFIX)) return;
