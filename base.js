@@ -10,6 +10,9 @@ const client = new Client({
     // Required to read message content for prefix commands - must also be
     // turned on under Bot > Privileged Gateway Intents in the dev portal.
     GatewayIntentBits.MessageContent,
+    // Required for #serverinfo's bot/booster counts - also needs its own
+    // toggle (Server Members Intent) in the dev portal.
+    GatewayIntentBits.GuildMembers,
   ],
 });
 
