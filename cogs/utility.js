@@ -114,7 +114,7 @@ module.exports = {
 
     afk: {
       description: "sets your status to afk with an optional reason",
-      usage: "#afk [reason]",
+      usage: "#afk",
       async execute(message, args) {
         const reason = args.join(" ") || "afk";
         afkStore.set(message.author.id, reason);
