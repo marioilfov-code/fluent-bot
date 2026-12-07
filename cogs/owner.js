@@ -1,8 +1,10 @@
+
 const fs = require("fs");
 const { exec } = require("child_process");
 const { promisify } = require("util");
 const { baseEmbed } = require("../utils/embeds");
 const { PREFIX } = require("../utils/config");
+const loadCogs = require("../handlers/loadCogs");
 
 const execAsync = promisify(exec);
 
@@ -13,10 +15,10 @@ module.exports = {
     // Triggered as "#git push". Despite the name, it runs `git pull` -
     // it's pulling your latest files DOWN from GitHub onto the VPS.
     git: {
-      description: "pulls the latest code from your GitHub repo and restarts the bot",
+      description: "pulls the latest code from your GitHub repo and reloads commands - no restart",
       usage: "#git push",
       ownerOnly: true,
-      async execute(message, args) {
+      async execute(message, args, client) {
         if ((args[0] || "").toLowerCase() !== "push") {
           return message.reply({ embeds: [baseEmbed().setDescription(`usage: \`${PREFIX}git push\``)] });
         }
@@ -30,17 +32,24 @@ module.exports = {
             cwd: process.cwd(),
             timeout: 30_000,
           });
-          const output = (stdout || stderr || "already up to date.").slice(0, 1800);
+          const output = (stdout || stderr || "already up to date.").slice(0, 1500);
+
+          // Re-reads cogs/ from disk and rebuilds the command list without
+          // killing the process, so the bot never goes offline for a cog
+          // change. Changes to utils/, handlers/, base.js or package.json
+          // still need `pm2 restart base` by hand.
+          const count = loadCogs.reloadCogs(client);
+
           await sent.edit({
             embeds: [
               baseEmbed()
                 .setTitle("updated")
-                .setDescription(`\`\`\`\n${output}\n\`\`\`\nrestarting...`),
+                .setDescription(
+                  `\`\`\`\n${output}\n\`\`\`\nreloaded ${count} commands - no restart needed.\n` +
+                    `-# if this update touched utils/, handlers/, base.js or package.json, run \`pm2 restart base\` too.`
+                ),
             ],
           });
-          // Relies on a process manager (pm2/systemd) to bring it back up -
-          // see the README. Without one, you'll need to start it again by hand.
-          setTimeout(() => process.exit(0), 1500);
         } catch (err) {
           await sent.edit({
             embeds: [
