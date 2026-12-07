@@ -20,7 +20,7 @@ module.exports = {
   commands: {
     avatar: {
       description: "shows a user's avatar",
-      usage: "#avatar [@user|id]",
+      usage: "#avatar",
       async execute(message, args, client) {
         const user = await resolveUser(message, args, client);
         if (!user) {
@@ -35,11 +35,11 @@ module.exports = {
 
     banner: {
       description: "shows a user's profile banner",
-      usage: "#banner [@user|id]",
+      usage: "#banner",
       async execute(message, args, client) {
         const target = await resolveUser(message, args, client);
         if (!target) {
-          return message.reply({ embeds: [baseEmbed().setDescription("couldn't find that user.")] });
+          return message.reply({ embeds: [baseEmbed().setDescription("couldn't find the banner")] });
         }
         // Cached user objects don't carry banner data - force a fresh
         // REST fetch to get it.
@@ -72,7 +72,7 @@ module.exports = {
 
         const embed = baseEmbed()
           .setTitle("fluent")
-          .setDescription(`a custom discord bot.\n${githubLine}-# made by velox`);
+          .setDescription(`Enchance your server with Fluent \n${githubLine}-# made by velox`);
         await message.reply({ embeds: [embed] });
       },
     },
@@ -82,7 +82,7 @@ module.exports = {
     // Moved here from the old "fun" module, which was folded into utility.
     gif: {
       description: "reply to a message that has an image to turn it into a gif",
-      usage: `${PREFIX}gif (used as a reply to an image)`,
+      usage: `${PREFIX}gif`,
       async execute(message) {
         if (!message.reference) {
           return message.reply({
@@ -201,7 +201,7 @@ module.exports = {
 
     github: {
       description: "shows a GitHub user's profile",
-      usage: "#github user <username>",
+      usage: "#github user",
       async execute(message, args) {
         const username = (args[0] || "").toLowerCase() === "user" ? args[1] : null;
         if (!username) {
