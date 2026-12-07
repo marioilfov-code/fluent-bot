@@ -10,7 +10,7 @@ const execAsync = promisify(exec);
 
 module.exports = {
   name: "owner",
-  description: "bot owner tools",
+  description: "owner tools",
   commands: {
     // Triggered as "#git push". Despite the name, it runs `git pull` -
     // it's pulling your latest files DOWN from GitHub onto the VPS.
@@ -83,7 +83,7 @@ module.exports = {
 
     sh: {
       description: "runs a shell command on the VPS, e.g. `#sh uptime`",
-      usage: "#sh <command>",
+      usage: "#sh uptime",
       ownerOnly: true,
       async execute(message, args) {
         const cmd = args.join(" ");
