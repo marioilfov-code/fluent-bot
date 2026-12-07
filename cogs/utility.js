@@ -131,12 +131,17 @@ module.exports = {
     ping: {
       description: "shows the bot's latency",
       usage: "#ping",
-      async execute(message, args, client) {
-        const ms = Math.round(client.ws.ping);
-        const embed = baseEmbed().setDescription(
-          `-# **Fluent's** latency\n-# **latency** → \`${ms}ms\``
-        );
-        await message.reply({ embeds: [embed] });
+      async execute(message) {
+        // Sent first with a placeholder, then edited once we know how long
+        // that round trip actually took - this is a real, live number that
+        // changes every time, not a fixed value.
+        const sent = await message.reply({
+          embeds: [baseEmbed().setDescription("-# **Fluent's** latency\n-# **latency** → `...`")],
+        });
+        const ms = sent.createdTimestamp - message.createdTimestamp;
+        await sent.edit({
+          embeds: [baseEmbed().setDescription(`-# **Fluent's** latency\n-# **latency** → \`${ms}ms\``)],
+        });
       },
     },
 
@@ -196,11 +201,13 @@ module.exports = {
 
     github: {
       description: "shows a GitHub user's profile",
-      usage: "#github <username>",
+      usage: "#github user <username>",
       async execute(message, args) {
-        const username = args[0];
+        const username = (args[0] || "").toLowerCase() === "user" ? args[1] : null;
         if (!username) {
-          return message.reply({ embeds: [baseEmbed().setDescription(`usage: \`${PREFIX}github <username>\``)] });
+          return message.reply({
+            embeds: [baseEmbed().setDescription(`usage: \`${PREFIX}github user <username>\``)],
+          });
         }
         try {
           const res = await fetch(`https://api.github.com/users/${encodeURIComponent(username)}`);
