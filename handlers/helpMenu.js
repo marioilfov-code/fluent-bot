@@ -63,8 +63,8 @@ function createHelpCommand() {
         const cog = client.cogs.find((c) => c.name === interaction.values[0]);
         if (!cog) return interaction.deferUpdate();
 
-        const commandList = Object.keys(cog.commands)
-          .map((name) => `\`${PREFIX}${name}\``)
+        const commandList = Object.values(cog.commands)
+          .map((cmd) => `\`${cmd.usage}\``)
           .join(" ");
 
         const moduleEmbed = baseEmbed()
