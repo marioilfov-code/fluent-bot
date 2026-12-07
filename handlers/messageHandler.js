@@ -23,7 +23,7 @@ module.exports = function registerMessageHandler(client) {
     if (afkStore.get(message.author.id) && !isAfkCommand) {
       afkStore.remove(message.author.id);
       message
-        .reply({ embeds: [baseEmbed().setDescription("welcome back, I removed your afk status.")] })
+        .reply({ embeds: [baseEmbed().setDescription(`welcome back, ${message.author}.`)] })
         .catch(() => {});
     }
 
