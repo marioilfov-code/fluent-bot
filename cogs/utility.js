@@ -8,11 +8,118 @@ const {
   AttachmentBuilder,
 } = require("discord.js");
 const sharp = require("sharp");
+const { Player } = require("discord-player");
+const { DefaultExtractors } = require("@discord-player/extractor");
 const { baseEmbed } = require("../utils/embeds");
 const { resolveUser } = require("../utils/resolveUser");
 const { PREFIX } = require("../utils/config");
 const { createHelpCommand } = require("../handlers/helpMenu");
 const afkStore = require("../utils/afkStore");
+
+// ===================== #music support =====================
+// discord-player resolves the Spotify link's metadata, then finds and
+// streams matching audio from YouTube - actual Spotify audio can't be
+// streamed directly into anything else, Spotify's platform doesn't allow
+// that for anyone, so this is the standard, legitimate pattern every
+// "Spotify link" Discord music bot actually uses under the hood.
+//
+// The player instance lives on `client.musicPlayer` rather than a
+// module-local variable so it survives `#git push`'s cog hot-reload - an
+// in-progress voice connection won't get orphaned by a reload.
+
+function musicNodeOptions(textChannel) {
+  return {
+    metadata: { textChannel },
+    leaveOnEmpty: true,
+    leaveOnEmptyCooldown: 15_000,
+    leaveOnEnd: false, // our own 50/50 logic below keeps picking the next track
+    leaveOnStop: true,
+    selfDeaf: true,
+  };
+}
+
+async function startNextInQueue(client, guildId) {
+  const sessions = client.musicSessions;
+  const session = sessions.get(guildId);
+  if (!session || session.pending.length === 0) {
+    sessions.delete(guildId);
+    return;
+  }
+  const next = session.pending.shift();
+  sessions.set(guildId, {
+    requesterId: next.message.author.id,
+    channelId: next.voiceChannel.id,
+    pending: session.pending,
+  });
+  try {
+    await getPlayer(client).play(next.voiceChannel, next.link, {
+      nodeOptions: musicNodeOptions(next.message.channel),
+    });
+    await next.message
+      .reply({ embeds: [baseEmbed().setDescription("it's your turn now - starting your track.")] })
+      .catch(() => {});
+  } catch (err) {
+    await next.message
+      .reply({ embeds: [baseEmbed().setDescription(`couldn't play that: \`${err.message}\``)] })
+      .catch(() => {});
+    startNextInQueue(client, guildId);
+  }
+}
+
+function registerMusicEvents(player, client) {
+  player.events.on("playerStart", (queue, track) => {
+    queue.metadata?.textChannel
+      ?.send({
+        embeds: [baseEmbed().setDescription(`now playing **${track.title}** by **${track.author}**.`)],
+      })
+      .catch(() => {});
+  });
+
+  // A track ended on its own with nothing else queued - flip a coin and
+  // either repeat it or play another track by the same artist, forever,
+  // until the listener leaves (handled by leaveOnEmpty above).
+  player.events.on("playerFinish", async (queue, track) => {
+    try {
+      if (queue.deleted || queue.tracks.size > 0) return;
+      const repeat = Math.random() < 0.5;
+      const nextQuery = repeat ? track.url : track.author;
+      const channel = queue.channel;
+      if (!channel) return;
+      await player.play(channel, nextQuery, { nodeOptions: queue.options });
+    } catch (err) {
+      console.error("music autoplay failed:", err);
+    }
+  });
+
+  player.events.on("playerError", (queue, error) => {
+    console.error("music playback error:", error);
+    queue.metadata?.textChannel
+      ?.send({ embeds: [baseEmbed().setDescription("something went wrong playing that - skipping.")] })
+      .catch(() => {});
+  });
+
+  // Fires once the voice channel has no real members left - leaveOnEmpty
+  // above already handles the actual disconnect; this just moves on to
+  // whoever's next in this guild's queue, if anyone.
+  player.events.on("emptyChannel", (queue) => {
+    const guildId = queue.guild?.id;
+    if (guildId) startNextInQueue(client, guildId).catch(() => {});
+  });
+}
+
+function getPlayer(client) {
+  if (!client.musicPlayer) {
+    const player = new Player(client);
+    player.extractors
+      .loadMulti(DefaultExtractors)
+      .catch((err) => console.error("failed to load music extractors:", err));
+    registerMusicEvents(player, client);
+    client.musicPlayer = player;
+    client.musicSessions = new Map(); // guildId -> { requesterId, channelId, pending: [{ message, link, voiceChannel }] }
+  }
+  return client.musicPlayer;
+}
+// ============================================================
 
 module.exports = {
   name: "utility",
@@ -20,7 +127,7 @@ module.exports = {
   commands: {
     avatar: {
       description: "shows a user's avatar",
-      usage: "#avatar",
+      usage: "#avatar [@user|id]",
       async execute(message, args, client) {
         const user = await resolveUser(message, args, client);
         if (!user) {
@@ -35,11 +142,11 @@ module.exports = {
 
     banner: {
       description: "shows a user's profile banner",
-      usage: "#banner",
+      usage: "#banner [@user|id]",
       async execute(message, args, client) {
         const target = await resolveUser(message, args, client);
         if (!target) {
-          return message.reply({ embeds: [baseEmbed().setDescription("couldn't find the banner")] });
+          return message.reply({ embeds: [baseEmbed().setDescription("couldn't find that user.")] });
         }
         // Cached user objects don't carry banner data - force a fresh
         // REST fetch to get it.
@@ -72,7 +179,7 @@ module.exports = {
 
         const embed = baseEmbed()
           .setTitle("fluent")
-          .setDescription(`Enchance your server with Fluent \n${githubLine}-# made by velox`);
+          .setDescription(`a custom discord bot.\n${githubLine}-# made by velox`);
         await message.reply({ embeds: [embed] });
       },
     },
@@ -82,7 +189,7 @@ module.exports = {
     // Moved here from the old "fun" module, which was folded into utility.
     gif: {
       description: "reply to a message that has an image to turn it into a gif",
-      usage: `${PREFIX}gif`,
+      usage: `${PREFIX}gif (used as a reply to an image)`,
       async execute(message) {
         if (!message.reference) {
           return message.reply({
@@ -112,9 +219,61 @@ module.exports = {
       },
     },
 
+    music: {
+      description: "plays a Spotify link's audio in your voice channel",
+      usage: "#music <spotify link>",
+      async execute(message, args, client) {
+        const voiceChannel = message.member.voice.channel;
+        if (!voiceChannel) {
+          return message.reply({ embeds: [baseEmbed().setDescription("enter vc first.")] });
+        }
+
+        const link = args[0];
+        if (!link || !link.includes("open.spotify.com")) {
+          return message.reply({
+            embeds: [baseEmbed().setDescription(`usage: \`${PREFIX}music <spotify link>\``)],
+          });
+        }
+
+        if (!client.musicSessions) client.musicSessions = new Map();
+        const sessions = client.musicSessions;
+        const player = getPlayer(client);
+
+        let existing = sessions.get(message.guild.id);
+        if (existing && !player.nodes.get(message.guild.id)) {
+          // our bookkeeping thinks a session is active but the real queue
+          // is gone (error, manual disconnect, etc.) - treat it as stale
+          sessions.delete(message.guild.id);
+          existing = null;
+        }
+
+        if (existing && existing.channelId !== voiceChannel.id) {
+          existing.pending.push({ message, link, voiceChannel });
+          return message.reply({ embeds: [baseEmbed().setDescription("you're in queue, wait your turn.")] });
+        }
+
+        if (!existing) {
+          sessions.set(message.guild.id, {
+            requesterId: message.author.id,
+            channelId: voiceChannel.id,
+            pending: [],
+          });
+        }
+
+        try {
+          await player.play(voiceChannel, link, { nodeOptions: musicNodeOptions(message.channel) });
+        } catch (err) {
+          if (!existing) sessions.delete(message.guild.id);
+          await message.reply({
+            embeds: [baseEmbed().setDescription(`couldn't play that link: \`${err.message}\``)],
+          });
+        }
+      },
+    },
+
     afk: {
       description: "sets your status to afk with an optional reason",
-      usage: "#afk",
+      usage: "#afk [reason]",
       async execute(message, args) {
         const reason = args.join(" ") || "afk";
         afkStore.set(message.author.id, reason);
@@ -201,7 +360,7 @@ module.exports = {
 
     github: {
       description: "shows a GitHub user's profile",
-      usage: "#github user",
+      usage: "#github user <username>",
       async execute(message, args) {
         const username = (args[0] || "").toLowerCase() === "user" ? args[1] : null;
         if (!username) {
