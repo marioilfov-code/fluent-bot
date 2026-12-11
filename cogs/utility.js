@@ -119,6 +119,22 @@ function getPlayer(client) {
   }
   return client.musicPlayer;
 }
+
+// The voice-state cache can be empty (e.g. the GuildVoiceStates intent
+// wasn't applied yet) - in that case ask Discord directly.
+async function getVoiceChannel(message) {
+  const cached = message.member?.voice?.channel;
+  if (cached) return cached;
+  try {
+    const vs = await message.client.rest.get(
+      `/guilds/${message.guild.id}/voice-states/${message.author.id}`
+    );
+    return message.guild.channels.cache.get(vs.channel_id) ?? null;
+  } catch (err) {
+    if (err.status !== 404) console.error("voice state fetch failed:", err);
+    return null; // 404 = the user really isn't in a voice channel
+  }
+}
 // ============================================================
 
 module.exports = {
@@ -223,7 +239,7 @@ module.exports = {
       description: "plays a Spotify link's audio in your voice channel",
       usage: "#music <spotify link>",
       async execute(message, args, client) {
-        const voiceChannel = message.member.voice.channel;
+        const voiceChannel = await getVoiceChannel(message);
         if (!voiceChannel) {
           return message.reply({ embeds: [baseEmbed().setDescription("enter vc first.")] });
         }
@@ -411,7 +427,7 @@ module.exports = {
         // The invite link needs the application's client id - discord.js
         // fetches this automatically on login, so nothing to configure.
         const clientId = client.application?.id || client.user.id;
-        const inviteUrl = `https://discord.com/oauth2/authorize?client_id=${clientId}&permissions=125952&scope=bot`;
+        const inviteUrl = `https://discord.com/oauth2/authorize?client_id=${clientId}&permissions=3271680&scope=bot`;
 
         const embed = baseEmbed().setDescription(`add **${client.user.username}** to your own server.`);
         const row = new ActionRowBuilder().addComponents(
