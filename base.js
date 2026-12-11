@@ -13,6 +13,9 @@ const client = new Client({
     // Required for #serverinfo's bot/booster counts - also needs its own
     // toggle (Server Members Intent) in the dev portal.
     GatewayIntentBits.GuildMembers,
+    // Required for #music to see who's in which voice channel. Not
+    // privileged - no portal toggle needed for this one.
+    GatewayIntentBits.GuildVoiceStates,
   ],
 });
 
