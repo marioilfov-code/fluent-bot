@@ -304,18 +304,18 @@ module.exports = {
     },
 
     ping: {
-      description: "shows the bot's latency",
+      description: "shows the opium's latency",
       usage: "#ping",
       async execute(message) {
         // Sent first with a placeholder, then edited once we know how long
         // that round trip actually took - this is a real, live number that
         // changes every time, not a fixed value.
         const sent = await message.reply({
-          embeds: [baseEmbed().setDescription("-# **Fluent's** latency\n-# **latency** → `...`")],
+          embeds: [baseEmbed().setDescription("-# **Opium's** latency\n-# **latency** → `...`")],
         });
         const ms = sent.createdTimestamp - message.createdTimestamp;
         await sent.edit({
-          embeds: [baseEmbed().setDescription(`-# **Fluent's** latency\n-# **latency** → \`${ms}ms\``)],
+          embeds: [baseEmbed().setDescription(`-# **'s** latency\n-# **latency** → \`${ms}ms\``)],
         });
       },
     },
@@ -421,7 +421,7 @@ module.exports = {
     },
 
     authorize: {
-      description: "gives you a link to add the bot to your own server",
+      description: "gives you a link to add the opium to your own server",
       usage: "#authorize",
       async execute(message, args, client) {
         // The invite link needs the application's client id - discord.js
