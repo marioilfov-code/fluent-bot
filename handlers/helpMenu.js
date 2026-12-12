@@ -39,7 +39,7 @@ function createHelpCommand() {
 
       const row = new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
-          .setCustomId("fluent-help-select")
+          .setCustomId("opium-help-select")
           .setPlaceholder("select a module - page 1/1")
           .addOptions(
             client.cogs.map((cog) => ({
