@@ -28,7 +28,7 @@ function createHelpCommand() {
 
       // #help - main browsable menu
       const mainEmbed = baseEmbed()
-        .setTitle("fluent help")
+        .setTitle("opium help")
         .setDescription("browse modules and commands")
         .addFields(
           { name: "prefix", value: `\`${PREFIX}\``, inline: true },
