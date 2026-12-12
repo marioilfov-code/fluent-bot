@@ -195,7 +195,7 @@ module.exports = {
 
         const embed = baseEmbed()
           .setTitle("fluent")
-          .setDescription(`a custom discord bot.\n${githubLine}-# made by velox`);
+          .setDescription(`**Opium, an advanced multipurpose discord experience**.\n${githubLine}-# made by velox`);
         await message.reply({ embeds: [embed] });
       },
     },
