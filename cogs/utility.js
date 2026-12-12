@@ -34,7 +34,7 @@ function musicNodeOptions(textChannel) {
     leaveOnEmptyCooldown: 15_000,
     leaveOnEnd: false, // our own 50/50 logic below keeps picking the next track
     leaveOnStop: true,
-    selfDeaf: true,
+    selfDeaf: false, // don't sit deafened in the voice channel
   };
 }
 
@@ -94,7 +94,30 @@ function registerMusicEvents(player, client) {
   player.events.on("playerError", (queue, error) => {
     console.error("music playback error:", error);
     queue.metadata?.textChannel
-      ?.send({ embeds: [baseEmbed().setDescription("something went wrong playing that - skipping.")] })
+      ?.send({
+        embeds: [baseEmbed().setDescription(`something went wrong playing that: \`${error?.message ?? error}\``)],
+      })
+      .catch(() => {});
+  });
+
+  // The stream for a track couldn't be loaded (for a Spotify link that usually
+  // means nothing could bridge it to real audio). Without this listener the
+  // bot just sits in the voice channel in silence.
+  player.events.on("playerSkip", (queue, track, reason, description) => {
+    console.error("music track skipped:", track?.title, reason, description);
+    const why = description ? `: \`${description}\`` : ".";
+    queue.metadata?.textChannel
+      ?.send({
+        embeds: [baseEmbed().setDescription(`couldn't stream **${track?.title ?? "that track"}**${why}`)],
+      })
+      .catch(() => {});
+  });
+
+  // Queue-level errors, e.g. the voice connection never became ready.
+  player.events.on("error", (queue, error) => {
+    console.error("music queue error:", error);
+    queue.metadata?.textChannel
+      ?.send({ embeds: [baseEmbed().setDescription(`music error: \`${error?.message ?? error}\``)] })
       .catch(() => {});
   });
 
@@ -107,15 +130,40 @@ function registerMusicEvents(player, client) {
   });
 }
 
+// discord-player v7 has no built-in YouTube extractor, and a Spotify link only
+// gives metadata - the audio has to be bridged through an extractor that can
+// actually stream. `npm i discord-player-youtubei` adds one. It's optional: if
+// the package is missing this just logs a warning instead of breaking the
+// whole utility module.
+async function loadMusicExtractors(player) {
+  try {
+    const { YoutubeiExtractor } = require("discord-player-youtubei");
+    await player.extractors.register(YoutubeiExtractor, {});
+  } catch (err) {
+    console.error("YouTube extractor not loaded (npm i discord-player-youtubei):", err.message);
+  }
+  await player.extractors.loadMulti(DefaultExtractors);
+}
+
 function getPlayer(client) {
   if (!client.musicPlayer) {
     const player = new Player(client);
-    player.extractors
-      .loadMulti(DefaultExtractors)
-      .catch((err) => console.error("failed to load music extractors:", err));
+    // #music awaits this so the first command after a restart doesn't race
+    // the extractors that are still loading.
+    player.extractorsReady = loadMusicExtractors(player).catch((err) =>
+      console.error("failed to load music extractors:", err)
+    );
     registerMusicEvents(player, client);
     client.musicPlayer = player;
-    client.musicSessions = new Map(); // guildId -> { requesterId, channelId, pending: [{ message, link, voiceChannel }] }
+    client.musicSessions ??= new Map(); // guildId -> { requesterId, channelId, pending: [{ message, link, voiceChannel }] }
+
+    // One-time printout of the voice / encryption / ffmpeg libs that are
+    // installed - handy when the bot joins a voice channel but stays silent.
+    try {
+      console.log(player.scanDeps());
+    } catch {
+      // scanDeps isn't available in this discord-player version
+    }
   }
   return client.musicPlayer;
 }
@@ -194,8 +242,9 @@ module.exports = {
             : "\n";
 
         const embed = baseEmbed()
-          .setTitle("info")
-          .setDescription(`**Opium, an advanced multipurpose discord experience**.\n${githubLine}-# made by velox`);
+          .setTitle("opium")
+          .setDescription(`**Opium, an advanced multipurpose discord experience**
+\n${githubLine}-# made by velox`);
         await message.reply({ embeds: [embed] });
       },
     },
@@ -236,8 +285,8 @@ module.exports = {
     },
 
     music: {
-      description: "plays a Spotify link's audio in your voice channel",
-      usage: "#music <spotify link>",
+      description: "plays a Spotify or YouTube link's audio in your voice channel",
+      usage: "#music <spotify or youtube link>",
       async execute(message, args, client) {
         const voiceChannel = await getVoiceChannel(message);
         if (!voiceChannel) {
@@ -245,15 +294,16 @@ module.exports = {
         }
 
         const link = args[0];
-        if (!link || !link.includes("open.spotify.com")) {
+        if (!link) {
           return message.reply({
-            embeds: [baseEmbed().setDescription(`usage: \`${PREFIX}music <spotify link>\``)],
+            embeds: [baseEmbed().setDescription(`usage: \`${PREFIX}music <spotify or youtube link>\``)],
           });
         }
 
         if (!client.musicSessions) client.musicSessions = new Map();
         const sessions = client.musicSessions;
         const player = getPlayer(client);
+        await player.extractorsReady;
 
         let existing = sessions.get(message.guild.id);
         if (existing && !player.nodes.get(message.guild.id)) {
@@ -304,18 +354,15 @@ module.exports = {
     },
 
     ping: {
-      description: "shows the opium's latency",
+      description: "shows the bot's latency",
       usage: "#ping",
       async execute(message) {
-        // Sent first with a placeholder, then edited once we know how long
-        // that round trip actually took - this is a real, live number that
-        // changes every time, not a fixed value.
         const sent = await message.reply({
-          embeds: [baseEmbed().setDescription("-# **Opium's** latency\n-# **latency** → `...`")],
+          embeds: [baseEmbed().setDescription("-# **Fluent's** latency\n-# **latency** → `...`")],
         });
         const ms = sent.createdTimestamp - message.createdTimestamp;
         await sent.edit({
-          embeds: [baseEmbed().setDescription(`-# **opium's** latency\n-# **latency** → \`${ms}ms\``)],
+          embeds: [baseEmbed().setDescription(`-# **Fluent's** latency\n-# **latency** → \`${ms}ms\``)],
         });
       },
     },
@@ -329,7 +376,6 @@ module.exports = {
           return message.reply({ embeds: [baseEmbed().setDescription("this only works in a server.")] });
         }
 
-        // Make sure the member cache is complete before counting bots/boosters.
         await guild.members.fetch().catch(() => {});
 
         const created = Math.floor(guild.createdTimestamp / 1000);
@@ -421,11 +467,9 @@ module.exports = {
     },
 
     authorize: {
-      description: "gives you a link to add the opium to your own server",
+      description: "gives you a link to add the bot to your own server",
       usage: "#authorize",
       async execute(message, args, client) {
-        // The invite link needs the application's client id - discord.js
-        // fetches this automatically on login, so nothing to configure.
         const clientId = client.application?.id || client.user.id;
         const inviteUrl = `https://discord.com/oauth2/authorize?client_id=${clientId}&permissions=3271680&scope=bot`;
 
