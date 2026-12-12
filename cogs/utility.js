@@ -315,7 +315,7 @@ module.exports = {
         });
         const ms = sent.createdTimestamp - message.createdTimestamp;
         await sent.edit({
-          embeds: [baseEmbed().setDescription(`-# **'s** latency\n-# **latency** → \`${ms}ms\``)],
+          embeds: [baseEmbed().setDescription(`-# **opium's** latency\n-# **latency** → \`${ms}ms\``)],
         });
       },
     },
