@@ -16,12 +16,13 @@ const { PREFIX } = require("../utils/config");
 const { createHelpCommand } = require("../handlers/helpMenu");
 const afkStore = require("../utils/afkStore");
 
-// ===================== #music support =====================
-// discord-player resolves the Spotify link's metadata, then finds and
-// streams matching audio from YouTube - actual Spotify audio can't be
-// streamed directly into anything else, Spotify's platform doesn't allow
-// that for anyone, so this is the standard, legitimate pattern every
-// "Spotify link" Discord music bot actually uses under the hood.
+// ===================== #play support =====================
+// discord-player resolves the Spotify/YouTube link's metadata, then finds
+// and streams matching audio from YouTube via discord-player-youtubei -
+// actual Spotify audio can't be streamed directly into anything else,
+// Spotify's platform doesn't allow that for anyone, so this is the
+// standard, legitimate pattern every "paste a link" Discord music bot
+// actually uses under the hood.
 //
 // The player instance lives on `client.musicPlayer` rather than a
 // module-local variable so it survives `#git push`'s cog hot-reload - an
@@ -34,7 +35,7 @@ function musicNodeOptions(textChannel) {
     leaveOnEmptyCooldown: 15_000,
     leaveOnEnd: false, // our own 50/50 logic below keeps picking the next track
     leaveOnStop: true,
-    selfDeaf: false, // don't sit deafened in the voice channel
+    selfDeaf: false, // doesn't affect playback - only whether the bot can hear others
   };
 }
 
@@ -55,12 +56,12 @@ async function startNextInQueue(client, guildId) {
     await getPlayer(client).play(next.voiceChannel, next.link, {
       nodeOptions: musicNodeOptions(next.message.channel),
     });
-    await next.message
-      .reply({ embeds: [baseEmbed().setDescription("it's your turn now - starting your track.")] })
+    await next.message.channel
+      .send({ embeds: [baseEmbed().setDescription("it's your turn now - starting your track.")] })
       .catch(() => {});
   } catch (err) {
-    await next.message
-      .reply({ embeds: [baseEmbed().setDescription(`couldn't play that: \`${err.message}\``)] })
+    await next.message.channel
+      .send({ embeds: [baseEmbed().setDescription(`couldn't play that: \`${err.message}\``)] })
       .catch(() => {});
     startNextInQueue(client, guildId);
   }
@@ -100,9 +101,6 @@ function registerMusicEvents(player, client) {
       .catch(() => {});
   });
 
-  // The stream for a track couldn't be loaded (for a Spotify link that usually
-  // means nothing could bridge it to real audio). Without this listener the
-  // bot just sits in the voice channel in silence.
   player.events.on("playerSkip", (queue, track, reason, description) => {
     console.error("music track skipped:", track?.title, reason, description);
     const why = description ? `: \`${description}\`` : ".";
@@ -113,7 +111,6 @@ function registerMusicEvents(player, client) {
       .catch(() => {});
   });
 
-  // Queue-level errors, e.g. the voice connection never became ready.
   player.events.on("error", (queue, error) => {
     console.error("music queue error:", error);
     queue.metadata?.textChannel
@@ -121,20 +118,12 @@ function registerMusicEvents(player, client) {
       .catch(() => {});
   });
 
-  // Fires once the voice channel has no real members left - leaveOnEmpty
-  // above already handles the actual disconnect; this just moves on to
-  // whoever's next in this guild's queue, if anyone.
   player.events.on("emptyChannel", (queue) => {
     const guildId = queue.guild?.id;
     if (guildId) startNextInQueue(client, guildId).catch(() => {});
   });
 }
 
-// discord-player v7 has no built-in YouTube extractor, and a Spotify link only
-// gives metadata - the audio has to be bridged through an extractor that can
-// actually stream. `npm i discord-player-youtubei` adds one. It's optional: if
-// the package is missing this just logs a warning instead of breaking the
-// whole utility module.
 async function loadMusicExtractors(player) {
   try {
     const { YoutubeiExtractor } = require("discord-player-youtubei");
@@ -148,17 +137,13 @@ async function loadMusicExtractors(player) {
 function getPlayer(client) {
   if (!client.musicPlayer) {
     const player = new Player(client);
-    // #music awaits this so the first command after a restart doesn't race
-    // the extractors that are still loading.
     player.extractorsReady = loadMusicExtractors(player).catch((err) =>
       console.error("failed to load music extractors:", err)
     );
     registerMusicEvents(player, client);
     client.musicPlayer = player;
-    client.musicSessions ??= new Map(); // guildId -> { requesterId, channelId, pending: [{ message, link, voiceChannel }] }
+    client.musicSessions ??= new Map();
 
-    // One-time printout of the voice / encryption / ffmpeg libs that are
-    // installed - handy when the bot joins a voice channel but stays silent.
     try {
       console.log(player.scanDeps());
     } catch {
@@ -168,8 +153,6 @@ function getPlayer(client) {
   return client.musicPlayer;
 }
 
-// The voice-state cache can be empty (e.g. the GuildVoiceStates intent
-// wasn't applied yet) - in that case ask Discord directly.
 async function getVoiceChannel(message) {
   const cached = message.member?.voice?.channel;
   if (cached) return cached;
@@ -180,7 +163,7 @@ async function getVoiceChannel(message) {
     return message.guild.channels.cache.get(vs.channel_id) ?? null;
   } catch (err) {
     if (err.status !== 404) console.error("voice state fetch failed:", err);
-    return null; // 404 = the user really isn't in a voice channel
+    return null;
   }
 }
 // ============================================================
@@ -195,12 +178,12 @@ module.exports = {
       async execute(message, args, client) {
         const user = await resolveUser(message, args, client);
         if (!user) {
-          return message.reply({ embeds: [baseEmbed().setDescription("couldn't find that user.")] });
+          return message.channel.send({ embeds: [baseEmbed().setDescription("couldn't find that user.")] });
         }
         const embed = baseEmbed()
           .setTitle(`${user.username}'s avatar`)
           .setImage(user.displayAvatarURL({ size: 4096 }));
-        await message.reply({ embeds: [embed] });
+        await message.channel.send({ embeds: [embed] });
       },
     },
 
@@ -210,19 +193,17 @@ module.exports = {
       async execute(message, args, client) {
         const target = await resolveUser(message, args, client);
         if (!target) {
-          return message.reply({ embeds: [baseEmbed().setDescription("couldn't find that user.")] });
+          return message.channel.send({ embeds: [baseEmbed().setDescription("couldn't find that user.")] });
         }
-        // Cached user objects don't carry banner data - force a fresh
-        // REST fetch to get it.
         const user = await client.users.fetch(target.id, { force: true });
         const banner = user.bannerURL({ size: 4096 });
         if (!banner) {
-          return message.reply({
+          return message.channel.send({
             embeds: [baseEmbed().setDescription(`**${user.username}** doesn't have a banner set.`)],
           });
         }
         const embed = baseEmbed().setTitle(`${user.username}'s banner`).setImage(banner);
-        await message.reply({ embeds: [embed] });
+        await message.channel.send({ embeds: [embed] });
       },
     },
 
@@ -242,22 +223,20 @@ module.exports = {
             : "\n";
 
         const embed = baseEmbed()
-          .setTitle("opium")
-          .setDescription(`**Opium, an advanced multipurpose discord experience**
-\n${githubLine}-# made by velox`);
-        await message.reply({ embeds: [embed] });
+          .setTitle("info")
+          .setDescription(`Opium, an advanced multipurpose discord experience.\n${githubLine}-# made by velox`);
+        await message.channel.send({ embeds: [embed] });
       },
     },
 
     help: createHelpCommand(),
 
-    // Moved here from the old "fun" module, which was folded into utility.
     gif: {
       description: "reply to a message that has an image to turn it into a gif",
       usage: `${PREFIX}gif (used as a reply to an image)`,
       async execute(message) {
         if (!message.reference) {
-          return message.reply({
+          return message.channel.send({
             embeds: [baseEmbed().setDescription(`reply to a message that has an image with \`${PREFIX}gif\`.`)],
           });
         }
@@ -265,7 +244,7 @@ module.exports = {
         const refMessage = await message.fetchReference().catch(() => null);
         const attachment = refMessage?.attachments.find((a) => (a.contentType || "").startsWith("image/"));
         if (!attachment) {
-          return message.reply({
+          return message.channel.send({
             embeds: [baseEmbed().setDescription("that message doesn't have an image attached.")],
           });
         }
@@ -274,29 +253,29 @@ module.exports = {
           const res = await fetch(attachment.url);
           const buffer = Buffer.from(await res.arrayBuffer());
           const gifBuffer = await sharp(buffer, { animated: true }).gif().toBuffer();
-          const file = new AttachmentBuilder(gifBuffer, { name: "fluent.gif" });
-          await message.reply({ files: [file] });
+          const file = new AttachmentBuilder(gifBuffer, { name: "opium.gif" });
+          await message.channel.send({ files: [file] });
         } catch (err) {
-          await message.reply({
+          await message.channel.send({
             embeds: [baseEmbed().setDescription(`couldn't convert that image: \`${err.message}\``)],
           });
         }
       },
     },
 
-    music: {
+    play: {
       description: "plays a Spotify or YouTube link's audio in your voice channel",
-      usage: "#music <spotify or youtube link>",
+      usage: "#play <spotify or youtube link>",
       async execute(message, args, client) {
         const voiceChannel = await getVoiceChannel(message);
         if (!voiceChannel) {
-          return message.reply({ embeds: [baseEmbed().setDescription("enter vc first.")] });
+          return message.channel.send({ embeds: [baseEmbed().setDescription("enter vc first.")] });
         }
 
         const link = args[0];
         if (!link) {
-          return message.reply({
-            embeds: [baseEmbed().setDescription(`usage: \`${PREFIX}music <spotify or youtube link>\``)],
+          return message.channel.send({
+            embeds: [baseEmbed().setDescription(`usage: \`${PREFIX}play <spotify or youtube link>\``)],
           });
         }
 
@@ -307,15 +286,13 @@ module.exports = {
 
         let existing = sessions.get(message.guild.id);
         if (existing && !player.nodes.get(message.guild.id)) {
-          // our bookkeeping thinks a session is active but the real queue
-          // is gone (error, manual disconnect, etc.) - treat it as stale
           sessions.delete(message.guild.id);
           existing = null;
         }
 
         if (existing && existing.channelId !== voiceChannel.id) {
           existing.pending.push({ message, link, voiceChannel });
-          return message.reply({ embeds: [baseEmbed().setDescription("you're in queue, wait your turn.")] });
+          return message.channel.send({ embeds: [baseEmbed().setDescription("you're in queue, wait your turn.")] });
         }
 
         if (!existing) {
@@ -330,7 +307,7 @@ module.exports = {
           await player.play(voiceChannel, link, { nodeOptions: musicNodeOptions(message.channel) });
         } catch (err) {
           if (!existing) sessions.delete(message.guild.id);
-          await message.reply({
+          await message.channel.send({
             embeds: [baseEmbed().setDescription(`couldn't play that link: \`${err.message}\``)],
           });
         }
@@ -343,7 +320,7 @@ module.exports = {
       async execute(message, args) {
         const reason = args.join(" ") || "afk";
         afkStore.set(message.author.id, reason);
-        await message.reply({
+        await message.channel.send({
           embeds: [
             baseEmbed().setDescription(
               `**${message.author.username}**, you're now afk with reason: **${reason}**`
@@ -357,12 +334,12 @@ module.exports = {
       description: "shows the bot's latency",
       usage: "#ping",
       async execute(message) {
-        const sent = await message.reply({
-          embeds: [baseEmbed().setDescription("-# **Fluent's** latency\n-# **latency** → `...`")],
+        const sent = await message.channel.send({
+          embeds: [baseEmbed().setDescription("-# **Opium's** latency\n-# **latency** → `...`")],
         });
         const ms = sent.createdTimestamp - message.createdTimestamp;
         await sent.edit({
-          embeds: [baseEmbed().setDescription(`-# **Fluent's** latency\n-# **latency** → \`${ms}ms\``)],
+          embeds: [baseEmbed().setDescription(`-# **Opium's** latency\n-# **latency** → \`${ms}ms\``)],
         });
       },
     },
@@ -373,7 +350,7 @@ module.exports = {
       async execute(message) {
         const guild = message.guild;
         if (!guild) {
-          return message.reply({ embeds: [baseEmbed().setDescription("this only works in a server.")] });
+          return message.channel.send({ embeds: [baseEmbed().setDescription("this only works in a server.")] });
         }
 
         await guild.members.fetch().catch(() => {});
@@ -416,7 +393,7 @@ module.exports = {
           );
         if (guild.iconURL()) embed.setThumbnail(guild.iconURL({ size: 512 }));
 
-        await message.reply({ embeds: [embed] });
+        await message.channel.send({ embeds: [embed] });
       },
     },
 
@@ -426,19 +403,19 @@ module.exports = {
       async execute(message, args) {
         const username = (args[0] || "").toLowerCase() === "user" ? args[1] : null;
         if (!username) {
-          return message.reply({
+          return message.channel.send({
             embeds: [baseEmbed().setDescription(`usage: \`${PREFIX}github user <username>\``)],
           });
         }
         try {
           const res = await fetch(`https://api.github.com/users/${encodeURIComponent(username)}`);
           if (res.status === 404) {
-            return message.reply({
+            return message.channel.send({
               embeds: [baseEmbed().setDescription(`no GitHub user found called \`${username}\`.`)],
             });
           }
           if (!res.ok) {
-            return message.reply({
+            return message.channel.send({
               embeds: [baseEmbed().setDescription("GitHub didn't respond properly - try again in a bit.")],
             });
           }
@@ -459,9 +436,9 @@ module.exports = {
             new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(user.html_url).setLabel("profile").setEmoji("🔗")
           );
 
-          await message.reply({ embeds: [embed], components: [row] });
+          await message.channel.send({ embeds: [embed], components: [row] });
         } catch (err) {
-          await message.reply({ embeds: [baseEmbed().setDescription(`couldn't reach GitHub: \`${err.message}\``)] });
+          await message.channel.send({ embeds: [baseEmbed().setDescription(`couldn't reach GitHub: \`${err.message}\``)] });
         }
       },
     },
@@ -477,7 +454,7 @@ module.exports = {
         const row = new ActionRowBuilder().addComponents(
           new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(inviteUrl).setLabel("authorize").setEmoji("➕")
         );
-        await message.reply({ embeds: [embed], components: [row] });
+        await message.channel.send({ embeds: [embed], components: [row] });
       },
     },
   },
