@@ -23,7 +23,7 @@ const commandCount = loadCogs(client);
 registerMessageHandler(client);
 
 client.once(Events.ClientReady, (readyClient) => {
-  console.log(`fluent is online as ${readyClient.user.tag}`);
+  console.log(`opium is online as ${readyClient.user.tag}`);
   console.log(`loaded ${commandCount} commands across ${client.cogs.length} modules`);
 });
 
