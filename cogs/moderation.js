@@ -11,17 +11,15 @@ module.exports = {
       usage: "#infern @user",
       authorizedOnly: true,
       async execute(message, args, client) {
-        // Unlike avatar/banner, infern always needs an explicit target -
-        // "no argument" should never mean "target myself".
         if (!args[0]) {
-          return message.reply({ embeds: [baseEmbed().setDescription("mention a user or give their id.")] });
+          return message.channel.send({ embeds: [baseEmbed().setDescription("mention a user or give their id.")] });
         }
         const user = await resolveUser(message, args, client);
         if (!user) {
-          return message.reply({ embeds: [baseEmbed().setDescription("couldn't find that user.")] });
+          return message.channel.send({ embeds: [baseEmbed().setDescription("couldn't find that user.")] });
         }
         infernStore.add(user.id);
-        await message.reply({
+        await message.channel.send({
           embeds: [baseEmbed().setDescription(`now auto-deleting messages from **${user.tag}**.`)],
         });
       },
@@ -34,14 +32,14 @@ module.exports = {
       async execute(message, args, client) {
         if (!args[0]) {
           infernStore.clear();
-          return message.reply({ embeds: [baseEmbed().setDescription("cleared the entire infern list.")] });
+          return message.channel.send({ embeds: [baseEmbed().setDescription("cleared the entire infern list.")] });
         }
         const user = await resolveUser(message, args, client);
         if (!user) {
-          return message.reply({ embeds: [baseEmbed().setDescription("mention a user or give their id.")] });
+          return message.channel.send({ embeds: [baseEmbed().setDescription("mention a user or give their id.")] });
         }
         infernStore.remove(user.id);
-        await message.reply({
+        await message.channel.send({
           embeds: [baseEmbed().setDescription(`stopped auto-deleting messages from **${user.tag}**.`)],
         });
       },
