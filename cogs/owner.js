@@ -1,4 +1,3 @@
-
 const fs = require("fs");
 const { exec } = require("child_process");
 const { promisify } = require("util");
@@ -10,7 +9,7 @@ const execAsync = promisify(exec);
 
 module.exports = {
   name: "owner",
-  description: "owner tools",
+  description: "bot owner tools",
   commands: {
     // Triggered as "#git push". Despite the name, it runs `git pull` -
     // it's pulling your latest files DOWN from GitHub onto the VPS.
@@ -20,10 +19,10 @@ module.exports = {
       ownerOnly: true,
       async execute(message, args, client) {
         if ((args[0] || "").toLowerCase() !== "push") {
-          return message.reply({ embeds: [baseEmbed().setDescription(`usage: \`${PREFIX}git push\``)] });
+          return message.channel.send({ embeds: [baseEmbed().setDescription(`usage: \`${PREFIX}git push\``)] });
         }
 
-        const sent = await message.reply({
+        const sent = await message.channel.send({
           embeds: [baseEmbed().setDescription("pulling the latest changes...")],
         });
 
@@ -34,10 +33,6 @@ module.exports = {
           });
           const output = (stdout || stderr || "already up to date.").slice(0, 1500);
 
-          // Re-reads cogs/ from disk and rebuilds the command list without
-          // killing the process, so the bot never goes offline for a cog
-          // change. Changes to utils/, handlers/, base.js or package.json
-          // still need `pm2 restart base` by hand.
           const count = loadCogs.reloadCogs(client);
 
           await sent.edit({
@@ -75,7 +70,7 @@ module.exports = {
             .sort()
             .join("\n") || "empty.";
 
-        await message.reply({
+        await message.channel.send({
           embeds: [baseEmbed().setTitle("files").setDescription(`\`\`\`\n${entries}\n\`\`\``)],
         });
       },
@@ -83,12 +78,12 @@ module.exports = {
 
     sh: {
       description: "runs a shell command on the VPS, e.g. `#sh uptime`",
-      usage: "#sh uptime",
+      usage: "#sh <command>",
       ownerOnly: true,
       async execute(message, args) {
         const cmd = args.join(" ");
         if (!cmd) {
-          return message.reply({
+          return message.channel.send({
             embeds: [baseEmbed().setDescription(`usage: \`${PREFIX}sh <command>\` - e.g. \`${PREFIX}sh uptime\``)],
           });
         }
@@ -98,11 +93,11 @@ module.exports = {
             maxBuffer: 1024 * 1024,
           });
           const out = (stdout || stderr || "command ran, no output.").slice(0, 1800);
-          await message.reply({
+          await message.channel.send({
             embeds: [baseEmbed().setTitle(`$ ${cmd}`).setDescription(`\`\`\`\n${out}\n\`\`\``)],
           });
         } catch (err) {
-          await message.reply({
+          await message.channel.send({
             embeds: [
               baseEmbed().setTitle("error").setDescription(`\`\`\`\n${String(err.message).slice(0, 1800)}\n\`\`\``),
             ],
