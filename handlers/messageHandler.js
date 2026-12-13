@@ -9,32 +9,26 @@ module.exports = function registerMessageHandler(client) {
   client.on(Events.MessageCreate, async (message) => {
     if (message.author.bot) return;
 
-    // Auto-delete for anyone on the infern list. This runs before command
-    // parsing and returns early, so it catches every message from them,
-    // not just ones that happen to start with the prefix.
     if (message.guild && infernStore.isInferned(message.author.id)) {
       message.delete().catch(() => {});
       return;
     }
 
-    // AFK: clear the author's own status when they post again, unless
-    // they're just re-running #afk to update their reason.
     const isAfkCommand = message.content.toLowerCase().startsWith(`${PREFIX}afk`);
     if (afkStore.get(message.author.id) && !isAfkCommand) {
       afkStore.remove(message.author.id);
-      message
-        .reply({ embeds: [baseEmbed().setDescription(`welcome back, ${message.author}.`)] })
+      message.channel
+        .send({ embeds: [baseEmbed().setDescription(`welcome back, ${message.author}.`)] })
         .catch(() => {});
     }
 
-    // AFK: let someone know if they just pinged a user who's afk.
     for (const [, user] of message.mentions.users) {
       if (user.id === message.author.id) continue;
       const afk = afkStore.get(user.id);
       if (!afk) continue;
       const since = Math.floor(afk.since / 1000);
-      message
-        .reply({
+      message.channel
+        .send({
           embeds: [
             baseEmbed().setDescription(`**${user.username}** is afk: **${afk.reason}** (<t:${since}:R>)`),
           ],
@@ -50,7 +44,7 @@ module.exports = function registerMessageHandler(client) {
     if (!command) return;
 
     if (command.ownerOnly && !isOwner(message.author.id)) {
-      return message.reply({
+      return message.channel.send({
         embeds: [baseEmbed().setDescription("you can't use this command.")],
       });
     }
@@ -59,7 +53,7 @@ module.exports = function registerMessageHandler(client) {
       !isAuthorized(message.author.id) &&
       !isOwner(message.author.id)
     ) {
-      return message.reply({
+      return message.channel.send({
         embeds: [baseEmbed().setDescription("you can't use this command.")],
       });
     }
@@ -68,8 +62,8 @@ module.exports = function registerMessageHandler(client) {
       await command.execute(message, args, client);
     } catch (err) {
       console.error(`error in command "${commandName}":`, err);
-      message
-        .reply({
+      message.channel
+        .send({
           embeds: [baseEmbed().setDescription("something went wrong running that command.")],
         })
         .catch(() => {});
