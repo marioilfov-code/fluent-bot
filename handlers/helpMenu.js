@@ -8,11 +8,11 @@ function createHelpCommand() {
     usage: "#help [command]",
 
     async execute(message, args, client) {
-      // #help <command> - detailed info on one command
+      // #help <command> - detailed info on one command (usage still shown here)
       if (args[0]) {
         const cmd = client.commands.get(args[0].toLowerCase());
         if (!cmd) {
-          return message.reply({
+          return message.channel.send({
             embeds: [baseEmbed().setDescription(`no command called \`${args[0]}\`.`)],
           });
         }
@@ -23,7 +23,7 @@ function createHelpCommand() {
             { name: "usage", value: `\`${cmd.usage}\``, inline: true },
             { name: "module", value: cmd.moduleName, inline: true }
           );
-        return message.reply({ embeds: [embed] });
+        return message.channel.send({ embeds: [embed] });
       }
 
       // #help - main browsable menu
@@ -50,10 +50,8 @@ function createHelpCommand() {
           )
       );
 
-      const reply = await message.reply({ embeds: [mainEmbed], components: [row] });
+      const reply = await message.channel.send({ embeds: [mainEmbed], components: [row] });
 
-      // Only the person who ran #help can use the menu, and it goes
-      // inert after 2 minutes so old menus can't be driven forever.
       const collector = reply.createMessageComponentCollector({
         filter: (i) => i.user.id === message.author.id,
         time: 120_000,
@@ -63,8 +61,9 @@ function createHelpCommand() {
         const cog = client.cogs.find((c) => c.name === interaction.values[0]);
         if (!cog) return interaction.deferUpdate();
 
-        const commandList = Object.values(cog.commands)
-          .map((cmd) => `\`${cmd.usage}\``)
+        // Bare command names here - full usage is one #help <command> away.
+        const commandList = Object.keys(cog.commands)
+          .map((name) => `\`${PREFIX}${name}\``)
           .join(" ");
 
         const moduleEmbed = baseEmbed()
