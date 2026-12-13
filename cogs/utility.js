@@ -113,6 +113,9 @@ function registerMusicEvents(player, client) {
 
   player.events.on("error", (queue, error) => {
     console.error("music queue error:", error);
+    // AbortError fires on normal connection teardown too (e.g. you leaving
+    // the channel) - not something worth alarming the channel about.
+    if (error?.name === "AbortError" || /aborted/i.test(error?.message ?? "")) return;
     queue.metadata?.textChannel
       ?.send({ embeds: [baseEmbed().setDescription(`music error: \`${error?.message ?? error}\``)] })
       .catch(() => {});
