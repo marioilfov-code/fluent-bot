@@ -6,170 +6,15 @@ const {
   ButtonStyle,
   ChannelType,
   AttachmentBuilder,
+  PermissionFlagsBits,
 } = require("discord.js");
 const sharp = require("sharp");
-const { Player } = require("discord-player");
-const { DefaultExtractors } = require("@discord-player/extractor");
 const { baseEmbed } = require("../utils/embeds");
 const { resolveUser } = require("../utils/resolveUser");
 const { PREFIX } = require("../utils/config");
+const { isOwner } = require("../utils/permissions");
 const { createHelpCommand } = require("../handlers/helpMenu");
 const afkStore = require("../utils/afkStore");
-
-// ===================== #play support =====================
-// discord-player resolves the Spotify/YouTube link's metadata, then finds
-// and streams matching audio from YouTube via discord-player-youtubei -
-// actual Spotify audio can't be streamed directly into anything else,
-// Spotify's platform doesn't allow that for anyone, so this is the
-// standard, legitimate pattern every "paste a link" Discord music bot
-// actually uses under the hood.
-//
-// The player instance lives on `client.musicPlayer` rather than a
-// module-local variable so it survives `#git push`'s cog hot-reload - an
-// in-progress voice connection won't get orphaned by a reload.
-
-function musicNodeOptions(textChannel) {
-  return {
-    metadata: { textChannel },
-    leaveOnEmpty: true,
-    leaveOnEmptyCooldown: 15_000,
-    leaveOnEnd: false, // our own 50/50 logic below keeps picking the next track
-    leaveOnStop: true,
-    selfDeaf: false, // doesn't affect playback - only whether the bot can hear others
-  };
-}
-
-async function startNextInQueue(client, guildId) {
-  const sessions = client.musicSessions;
-  const session = sessions.get(guildId);
-  if (!session || session.pending.length === 0) {
-    sessions.delete(guildId);
-    return;
-  }
-  const next = session.pending.shift();
-  sessions.set(guildId, {
-    requesterId: next.message.author.id,
-    channelId: next.voiceChannel.id,
-    pending: session.pending,
-  });
-  try {
-    await getPlayer(client).play(next.voiceChannel, next.link, {
-      nodeOptions: musicNodeOptions(next.message.channel),
-    });
-    await next.message.channel
-      .send({ embeds: [baseEmbed().setDescription("it's your turn now - starting your track.")] })
-      .catch(() => {});
-  } catch (err) {
-    await next.message.channel
-      .send({ embeds: [baseEmbed().setDescription(`couldn't play that: \`${err.message}\``)] })
-      .catch(() => {});
-    startNextInQueue(client, guildId);
-  }
-}
-
-function registerMusicEvents(player, client) {
-  player.events.on("playerStart", (queue, track) => {
-    queue.metadata?.textChannel
-      ?.send({
-        embeds: [baseEmbed().setDescription(`now playing **${track.title}** by **${track.author}**.`)],
-      })
-      .catch(() => {});
-  });
-
-  // A track ended on its own with nothing else queued - flip a coin and
-  // either repeat it or play another track by the same artist, forever,
-  // until the listener leaves (handled by leaveOnEmpty above).
-  player.events.on("playerFinish", async (queue, track) => {
-    try {
-      if (queue.deleted || queue.tracks.size > 0) return;
-      const repeat = Math.random() < 0.5;
-      const nextQuery = repeat ? track.url : track.author;
-      const channel = queue.channel;
-      if (!channel) return;
-      await player.play(channel, nextQuery, { nodeOptions: queue.options });
-    } catch (err) {
-      console.error("music autoplay failed:", err);
-    }
-  });
-
-  player.events.on("playerError", (queue, error) => {
-    console.error("music playback error:", error);
-    queue.metadata?.textChannel
-      ?.send({
-        embeds: [baseEmbed().setDescription(`something went wrong playing that: \`${error?.message ?? error}\``)],
-      })
-      .catch(() => {});
-  });
-
-  player.events.on("playerSkip", (queue, track, reason, description) => {
-    console.error("music track skipped:", track?.title, reason, description);
-    const why = description ? `: \`${description}\`` : ".";
-    queue.metadata?.textChannel
-      ?.send({
-        embeds: [baseEmbed().setDescription(`couldn't stream **${track?.title ?? "that track"}**${why}`)],
-      })
-      .catch(() => {});
-  });
-
-  player.events.on("error", (queue, error) => {
-    console.error("music queue error:", error);
-    // AbortError fires on normal connection teardown too (e.g. you leaving
-    // the channel) - not something worth alarming the channel about.
-    if (error?.name === "AbortError" || /aborted/i.test(error?.message ?? "")) return;
-    queue.metadata?.textChannel
-      ?.send({ embeds: [baseEmbed().setDescription(`music error: \`${error?.message ?? error}\``)] })
-      .catch(() => {});
-  });
-
-  player.events.on("emptyChannel", (queue) => {
-    const guildId = queue.guild?.id;
-    if (guildId) startNextInQueue(client, guildId).catch(() => {});
-  });
-}
-
-async function loadMusicExtractors(player) {
-  try {
-    const { YoutubeiExtractor } = require("discord-player-youtubei");
-    await player.extractors.register(YoutubeiExtractor, {});
-  } catch (err) {
-    console.error("YouTube extractor not loaded (npm i discord-player-youtubei):", err.message);
-  }
-  await player.extractors.loadMulti(DefaultExtractors);
-}
-
-function getPlayer(client) {
-  if (!client.musicPlayer) {
-    const player = new Player(client);
-    player.extractorsReady = loadMusicExtractors(player).catch((err) =>
-      console.error("failed to load music extractors:", err)
-    );
-    registerMusicEvents(player, client);
-    client.musicPlayer = player;
-    client.musicSessions ??= new Map();
-
-    try {
-      console.log(player.scanDeps());
-    } catch {
-      // scanDeps isn't available in this discord-player version
-    }
-  }
-  return client.musicPlayer;
-}
-
-async function getVoiceChannel(message) {
-  const cached = message.member?.voice?.channel;
-  if (cached) return cached;
-  try {
-    const vs = await message.client.rest.get(
-      `/guilds/${message.guild.id}/voice-states/${message.author.id}`
-    );
-    return message.guild.channels.cache.get(vs.channel_id) ?? null;
-  } catch (err) {
-    if (err.status !== 404) console.error("voice state fetch failed:", err);
-    return null;
-  }
-}
-// ============================================================
 
 module.exports = {
   name: "utility",
@@ -266,53 +111,47 @@ module.exports = {
       },
     },
 
-    play: {
-      description: "plays a Spotify or YouTube link's audio in your voice channel",
-      usage: "#play <spotify or youtube link>",
-      async execute(message, args, client) {
-        const voiceChannel = await getVoiceChannel(message);
-        if (!voiceChannel) {
-          return message.channel.send({ embeds: [baseEmbed().setDescription("enter vc first.")] });
+    steal: {
+      description: "reply to a message with a custom emoji to add it to this server",
+      usage: `${PREFIX}steal [name] (used as a reply to a custom emoji)`,
+      async execute(message, args) {
+        const say = (text) => message.channel.send({ embeds: [baseEmbed().setDescription(text)] });
+        if (!message.guild) return say("this only works in a server.");
+
+        // emojis use up the server's slots, so this needs the same
+        // permission it would take to manage them by hand
+        const allowed =
+          isOwner(message.author.id) ||
+          message.member?.permissions.has(PermissionFlagsBits.ManageGuildExpressions);
+        if (!allowed) return say("you need the Manage Expressions permission to use this.");
+
+        const refMessage = message.reference && (await message.fetchReference().catch(() => null));
+        // custom emojis look like <:name:id>, animated ones <a:name:id>
+        const matches = [...(refMessage?.content.matchAll(/<(a?):(\w{2,32}):(\d{15,22})>/g) ?? [])];
+        const emojis = [...new Map(matches.map((m) => [m[3], m])).values()];
+        if (!emojis.length) {
+          return say(`reply to a message that has a custom emoji with \`${PREFIX}steal\`.`);
         }
 
-        const link = args[0];
-        if (!link) {
-          return message.channel.send({
-            embeds: [baseEmbed().setDescription(`usage: \`${PREFIX}play <spotify or youtube link>\``)],
-          });
-        }
-
-        if (!client.musicSessions) client.musicSessions = new Map();
-        const sessions = client.musicSessions;
-        const player = getPlayer(client);
-        await player.extractorsReady;
-
-        let existing = sessions.get(message.guild.id);
-        if (existing && !player.nodes.get(message.guild.id)) {
-          sessions.delete(message.guild.id);
-          existing = null;
-        }
-
-        if (existing && existing.channelId !== voiceChannel.id) {
-          existing.pending.push({ message, link, voiceChannel });
-          return message.channel.send({ embeds: [baseEmbed().setDescription("you're in queue, wait your turn.")] });
-        }
-
-        if (!existing) {
-          sessions.set(message.guild.id, {
-            requesterId: message.author.id,
-            channelId: voiceChannel.id,
-            pending: [],
-          });
+        // "#steal newname" renames a single emoji, otherwise the name is kept
+        const newName = args[0];
+        if (newName && !/^\w{2,32}$/.test(newName)) {
+          return say("emoji names need 2-32 letters, numbers or `_`.");
         }
 
         try {
-          await player.play(voiceChannel, link, { nodeOptions: musicNodeOptions(message.channel) });
+          for (const [, animated, name, id] of emojis) {
+            const file = animated ? `${id}.webp?animated=true` : `${id}.png`;
+            await message.guild.emojis.create({
+              attachment: `https://cdn.discordapp.com/emojis/${file}`,
+              name: newName && emojis.length === 1 ? newName : name,
+            });
+          }
+          await say("done");
         } catch (err) {
-          if (!existing) sessions.delete(message.guild.id);
-          await message.channel.send({
-            embeds: [baseEmbed().setDescription(`couldn't play that link: \`${err.message}\``)],
-          });
+          // 50013 = Discord's "Missing Permissions"
+          const why = err.code === 50013 ? "give my role the Create Expressions permission" : err.message;
+          await say(`couldn't add the emoji: \`${why}\``);
         }
       },
     },
@@ -451,7 +290,7 @@ module.exports = {
       usage: "#authorize",
       async execute(message, args, client) {
         const clientId = client.application?.id || client.user.id;
-        const inviteUrl = `https://discord.com/oauth2/authorize?client_id=${clientId}&permissions=3271680&scope=bot`;
+        const inviteUrl = `https://discord.com/oauth2/authorize?client_id=${clientId}&permissions=8796093148160&scope=bot`;
 
         const embed = baseEmbed().setDescription(`add **${client.user.username}** to your own server.`);
         const row = new ActionRowBuilder().addComponents(
