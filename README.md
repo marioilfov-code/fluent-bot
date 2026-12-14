@@ -17,7 +17,7 @@ This guide assumes you've never set up a Discord bot before, so it spells out ev
 4. On the same page you can rename the bot's **username** (the running bot is currently named "opium") and set an avatar if you want.
 5. Sidebar -> **OAuth2 -> URL Generator**:
    - **Scopes**: check `bot` only. (Not `applications.commands` - this bot has no slash commands.)
-   - **Bot Permissions**: check View Channels, Send Messages, Manage Messages, Embed Links, Attach Files, Read Message History, Connect, Speak. (Or paste `3271680` into the permissions integer field if the generator offers one.)
+   - **Bot Permissions**: check View Channels, Send Messages, Manage Messages, Embed Links, Attach Files, Read Message History, Create Expressions. (Or paste `8796093148160` into the permissions integer field if the generator offers one.)
    - Copy the URL it builds at the bottom, open it in your browser, pick your server, Authorize.
 
 This invite link is the *only* place an application ID is involved at all - it's baked into that one-time URL by Discord itself. Nothing in the bot's own code or config files ever stores or needs one. (The in-bot `#authorize` command builds this same kind of link automatically, for anyone who wants to add the bot to their own server later.)
@@ -28,7 +28,7 @@ This invite link is the *only* place an application ID is involved at all - it's
 npm install
 ```
 
-This installs `discord.js`, `sharp` (for `#gif`), and `discord-player` + `discord-player-youtubei` + `ffmpeg-static` (for `#play`).
+This installs `discord.js` and `sharp` (for `#gif`). `#cloudflare tunnel` also needs `cloudflared` on the server (see below).
 
 ## 4. Fill in your config files
 
@@ -37,7 +37,7 @@ All in the project root, plain text, one piece of info each:
 | file | contents |
 |---|---|
 | `token.txt` | your bot token, nothing else |
-| `velox.txt` | your Discord **user ID**, one per line - can use `#git push`, `#ls`, `#sh` |
+| `velox.txt` | your Discord **user ID**, one per line - can use `#git push`, `#ls`, `#sh`, `#cloudflare` |
 | `ids.txt` | user IDs allowed to use `#infern` / `#uninfern` (owners in `velox.txt` can always use them too) - can be left empty |
 | `git_acc.txt` | your GitHub username, or a full repo URL |
 
@@ -45,7 +45,7 @@ To get your own Discord user ID: Discord Settings -> Advanced -> enable **Develo
 
 Lines starting with `#` in `velox.txt`/`ids.txt` are treated as comments and ignored, so the example comment lines already in those files are safe to leave in.
 
-**These four files should never be committed to GitHub** - they're already listed in `.gitignore`. GitHub should only ever hold the code.
+**Never commit `token.txt` to GitHub.** GitHub should only ever hold the code.
 
 ## 5. Run it
 
@@ -57,7 +57,7 @@ You should see something like:
 
 ```
 opium is online as opium#1234
-loaded 16 commands across 3 modules
+loaded 17 commands across 4 modules
 ```
 
 ## 6. Setting this up as a real git repo (for `#git push`)
@@ -94,22 +94,29 @@ Unlike a full restart, `#git push` now:
 
 This covers changes to anything in `cogs/`. If an update also touches `utils/`, `handlers/`, `base.js`, or `package.json` (new dependency, changed shared helper, etc.), run `pm2 restart base` by hand afterward - the command will remind you to when relevant.
 
-## How `#play` works
+## How `#cloudflare` works
 
-- You must be in a voice channel; otherwise it replies "enter vc first."
-- Accepts either a Spotify link or a YouTube link. Spotify doesn't let anyone stream its actual audio into a different app - that's a platform restriction - so for a Spotify link, `#play` reads the track and artist name and finds/streams the matching audio from YouTube via `discord-player-youtubei`.
-- When a track ends with nothing queued next, it's a coin flip: 50% it repeats the same track, 50% it plays another track by the same artist - indefinitely.
-- When you leave the voice channel, the bot leaves automatically.
-- If someone else runs `#play` while you're already using it in a **different** voice channel, they're queued and told to wait their turn; once you leave, the bot moves on to them automatically. Someone in the **same** channel as you can run `#play` too - their track just joins the queue normally.
-- `selfDeaf` is set to `false` and doesn't affect whether audio plays either way - it only controls whether the bot can *hear* others.
+Owners (`velox.txt`) only.
 
-### Known issue being actively tracked: no audio / stuck "deafened" look
+- `#cloudflare tunnel [port]` opens a Cloudflare quick tunnel to `localhost:<port>` (3000 if you give no port), DMs you the link and says "done" in the channel. The bot itself doesn't serve a website, so something has to be listening on that port or the link shows an error page.
+- `#cloudflare stop` closes it. Every new tunnel gets a new random link, and anyone who has the link can open it.
+- `#cloudflare check example.com` replies "cloudflare on example.com" or "no cloudflare on example.com".
 
-As of this write-up, audio still isn't confirmed playing even after: adding `discord-player-youtubei`, confirming `selfDeaf` placement against discord-player's own v7 reference and several real public bots' source code (all match what's in this repo), and enabling Outbound IPv6 in Railway's networking settings. The next concrete step is reading `pm2 logs base` immediately after running `#play` and matching the exact log lines (`now playing...`, `couldn't stream...`, `music error: ...`, or a raw stack trace) against what's actually happening - that output hasn't been shared yet, and guessing further without it isn't productive. If you're reading this because you picked this project up later: that's the next thing to check.
+The tunnel needs `cloudflared` on the server. On a normal x86-64 Debian/Ubuntu VPS:
 
-Two extra things this needs beyond what you already have:
-- **FFmpeg** - `npm install` pulls in `ffmpeg-static` so nothing extra should be needed; if it ever fails to install on your VPS's architecture, `apt install ffmpeg -y` is the fallback.
-- The **Voice States** intent is already added in `base.js` for you - it's not privileged, so there's no extra portal toggle needed for this one (unlike Message Content / Server Members).
+```bash
+curl -L -o cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+sudo dpkg -i cloudflared.deb
+```
+
+Without root, download the plain binary into the bot's folder instead:
+
+```bash
+curl -L -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+chmod +x cloudflared
+```
+
+Quick tunnels don't start if there is a `config.yaml` in `~/.cloudflared/`.
 
 ## Commands
 
@@ -124,7 +131,7 @@ Commands reply as plain messages in the channel now, not as a reply-to-your-mess
 | `#infern @user` | auto-deletes that user's messages from now on | `ids.txt` (+ owners) |
 | `#uninfern [@user]` | stops it for that user, or clears the whole list with no user given | `ids.txt` (+ owners) |
 | `#gif` | reply to a message with an image to convert it into a `.gif` | everyone |
-| `#play <spotify or youtube link>` | plays the track's audio in your voice channel; keeps autoplaying after | everyone (must be in a VC) |
+| `#steal [name]` | reply to a message with a custom emoji to add it to the server | Manage Expressions permission (+ owners) |
 | `#afk [reason]` | sets you afk; clears automatically when you post again | everyone |
 | `#ping` | shows the bot's real round-trip latency | everyone |
 | `#serverinfo` | shows stats about the current server | everyone |
@@ -133,6 +140,9 @@ Commands reply as plain messages in the channel now, not as a reply-to-your-mess
 | `#git push` | `git pull`s your repo, then hot-reloads commands (no restart) | `velox.txt` only |
 | `#ls` | lists the bot's own files and folders | `velox.txt` only |
 | `#sh <command>` | runs a shell command on the VPS, e.g. `#sh uptime` | `velox.txt` only |
+| `#cloudflare tunnel [port]` | DMs you a public link to that local port | `velox.txt` only |
+| `#cloudflare check <domain>` | says whether a site uses Cloudflare | `velox.txt` only |
+| `#cloudflare stop` | closes the tunnel | `velox.txt` only |
 
 `#help`'s module listings show bare command names only (e.g. `` `#git` ``, not `` `#git push` ``) - run `#help <command>` for the full usage of any specific one.
 
@@ -165,7 +175,6 @@ It's picked up automatically next time the bot starts (or after `#git push`, whi
 - The bot is now called **Opium** everywhere in its own output (help title, info command) - renamed from "Fluent" to match what it's actually running as.
 - **Every command now sends a plain message instead of a Discord reply** - no more reply-arrow pointing back at your message, and no more automatic ping of whoever ran the command.
 - `#help`'s module listings went back to showing bare command names - full usage is one `#help <command>` away, instead of being crammed into the module view.
-- **`#music` was renamed to `#play`** and now accepts YouTube links directly, in addition to Spotify links.
 - **`#git push`** actually runs `git pull` under the hood, and hot-reloads `cogs/` instead of restarting the process (see section 7).
 - **`#github`** expects `#github user <username>`, matching how it's actually typed.
 - **`#ping`** measures a real round trip, so the number genuinely changes every time.
@@ -174,8 +183,8 @@ It's picked up automatically next time the bot starts (or after `#git push`, whi
 - **`#sh`** and **`#git push`** are gated to `velox.txt` - `#sh` is effectively shell access to your server.
 - **`#uninfern`** with no user clears the whole infern list; with a user mentioned, it only un-inferns that one person.
 - The embed color is `#85785D` / `rgb(133, 120, 93)` everywhere.
-- **`#authorize`**'s invite link includes Connect and Speak permissions for voice, on top of the original text permissions.
+- **`#authorize`**'s invite link includes Create Expressions for `#steal`, on top of the text permissions.
 
 ## Security
 
-`#sh` and `#git push` are powerful - `#sh` is effectively a remote terminal into your server. Only ever put IDs you fully trust in `velox.txt`, and never commit `token.txt` to a public repo (it's already in `.gitignore`).
+`#sh` and `#git push` are powerful - `#sh` is effectively a remote terminal into your server. Only ever put IDs you fully trust in `velox.txt`, and never commit `token.txt` to a public repo.
