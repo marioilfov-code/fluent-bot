@@ -2,6 +2,10 @@ const { ActionRowBuilder, StringSelectMenuBuilder } = require("discord.js");
 const { PREFIX } = require("../utils/config");
 const { baseEmbed } = require("../utils/embeds");
 
+// a command with a `subcommands` list counts once per subcommand (cloudflare = 2)
+const countCommands = (cog) =>
+  Object.values(cog.commands).reduce((total, cmd) => total + (cmd.subcommands?.length || 1), 0);
+
 function createHelpCommand() {
   return {
     description: "browse every module and command",
@@ -44,7 +48,7 @@ function createHelpCommand() {
           .addOptions(
             client.cogs.map((cog) => ({
               label: cog.name,
-              description: `${Object.keys(cog.commands).length} commands`,
+              description: `${countCommands(cog)} commands`,
               value: cog.name,
             }))
           )
