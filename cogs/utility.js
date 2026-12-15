@@ -1,10 +1,12 @@
 const fs = require("fs");
 const path = require("path");
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, AttachmentBuilder } = require("discord.js");
+const { PermissionFlagsBits } = require("discord.js");
 const sharp = require("sharp");
 const { baseEmbed } = require("../utils/embeds");
 const { resolveUser } = require("../utils/resolveUser");
 const { PREFIX } = require("../utils/config");
+const { isOwner } = require("../utils/permissions");
 const { createHelpCommand } = require("../handlers/helpMenu");
 const afkStore = require("../utils/afkStore");
 
@@ -99,6 +101,53 @@ module.exports = {
           await message.channel.send({
             embeds: [baseEmbed().setDescription(`couldn't convert that image: \`${err.message}\``)],
           });
+        }
+      },
+    },
+
+    steal: {
+      description: "reply to a message with a custom emoji to add it to this server",
+      usage: `${PREFIX}steal [name] (used as a reply to a custom emoji)`,
+      async execute(message, args) {
+        const say = (text) => message.channel.send({ embeds: [baseEmbed().setDescription(text)] });
+        if (!message.guild) return say("this only works in a server.");
+
+        // emojis use up the server's slots, so this needs the same
+        // permission it would take to manage them by hand
+        const allowed =
+          isOwner(message.author.id) ||
+          message.member?.permissions.has(
+            PermissionFlagsBits.ManageGuildExpressions ?? PermissionFlagsBits.ManageEmojisAndStickers
+          );
+        if (!allowed) return say("you need the Manage Expressions permission to use this.");
+
+        const refMessage = message.reference && (await message.fetchReference().catch(() => null));
+        // custom emojis look like <:name:id>, animated ones <a:name:id>
+        const matches = [...(refMessage?.content.matchAll(/<(a?):(\w{2,32}):(\d{15,22})>/g) ?? [])];
+        const emojis = [...new Map(matches.map((m) => [m[3], m])).values()];
+        if (!emojis.length) {
+          return say(`reply to a message that has a custom emoji with \`${PREFIX}steal\`.`);
+        }
+
+        // "#steal newname" renames a single emoji, otherwise the name is kept
+        const newName = args[0];
+        if (newName && !/^\w{2,32}$/.test(newName)) {
+          return say("emoji names need 2-32 letters, numbers or `_`.");
+        }
+
+        try {
+          for (const [, animated, name, id] of emojis) {
+            const file = animated ? `${id}.webp?animated=true` : `${id}.png`;
+            await message.guild.emojis.create({
+              attachment: `https://cdn.discordapp.com/emojis/${file}`,
+              name: newName && emojis.length === 1 ? newName : name,
+            });
+          }
+          await say("done");
+        } catch (err) {
+          // 50013 = Discord's "Missing Permissions"
+          const why = err.code === 50013 ? "give my role the Create Expressions permission" : err.message;
+          await say(`couldn't add the emoji: \`${why}\``);
         }
       },
     },
