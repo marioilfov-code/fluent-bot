@@ -203,6 +203,10 @@ module.exports = {
       description:
         "`tunnel` dms you a public link to the server, `check` says if a site uses cloudflare, `stop` closes the tunnel",
       usage: "#cloudflare tunnel [port] | check <domain> | stop",
+      // Surfaces as separate chips (#cloudflare tunnel, #cloudflare check,
+      // #cloudflare stop) in the #help module listing, instead of one bare
+      // #cloudflare that hides what it actually does.
+      subcommands: ["tunnel", "check", "stop"],
       ownerOnly: true,
       async execute(message, args, client) {
         const [sub = "", value] = args;
