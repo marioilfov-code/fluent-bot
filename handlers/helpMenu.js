@@ -62,8 +62,14 @@ function createHelpCommand() {
         if (!cog) return interaction.deferUpdate();
 
         // Bare command names here - full usage is one #help <command> away.
-        const commandList = Object.keys(cog.commands)
-          .map((name) => `\`${PREFIX}${name}\``)
+        // A command with a `subcommands` list (e.g. cloudflare's tunnel/check/stop)
+        // shows each of those instead of one opaque bare name.
+        const commandList = Object.entries(cog.commands)
+          .flatMap(([name, cmd]) =>
+            cmd.subcommands?.length
+              ? cmd.subcommands.map((sub) => `\`${PREFIX}${name} ${sub}\``)
+              : [`\`${PREFIX}${name}\``]
+          )
           .join(" ");
 
         const moduleEmbed = baseEmbed()
