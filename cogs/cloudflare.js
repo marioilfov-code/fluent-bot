@@ -297,8 +297,8 @@ module.exports = {
       description:
         "`tunnel` dms you a public link to the server, `check` says if a site uses cloudflare, `stop` closes the tunnel",
       usage: "#cloudflare tunnel [port] | check <domain> | stop",
-      // what #help's module page lists for this command instead of a bare "#cloudflare"
-      listAs: ["cloudflare tunnel", "cloudflare check example.com"],
+      // #help's module page lists "#cloudflare <sub>" for each of these instead of a bare "#cloudflare"
+      subcommands: ["tunnel", "check example.com"],
       ownerOnly: true,
       async execute(message, args, client) {
         const [sub = "", value] = args;
