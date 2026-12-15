@@ -1,12 +1,19 @@
-const { spawn } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const dns = require("dns").promises;
 const fs = require("fs");
 const path = require("path");
+const { Readable } = require("stream");
+const { pipeline } = require("stream/promises");
 const { baseEmbed } = require("../utils/embeds");
 const { ROOT, PREFIX } = require("../utils/config");
 
 const DEFAULT_PORT = 3000;
 const START_TIMEOUT_MS = 45_000;
+const DOWNLOAD_TIMEOUT_MS = 180_000;
+
+// cloudflare's official release files - the same ones the readme's curl commands use
+const DOWNLOAD_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download";
+const LOCAL_BINARY = path.join(ROOT, process.platform === "win32" ? "cloudflared.exe" : "cloudflared");
 
 // cloudflared prints the public link to stderr. api.trycloudflare.com can
 // show up there too (in error messages), so it's excluded.
@@ -17,15 +24,97 @@ function say(message, text) {
   return message.channel.send({ embeds: [baseEmbed().setDescription(text)] });
 }
 
+// ===================== cloudflared binary =====================
+// ./cloudflared in the bot folder wins, otherwise the system-wide one. if
+// neither exists, the bot downloads cloudflared into the bot folder itself.
+
+function findBinary() {
+  if (fs.existsSync(LOCAL_BINARY)) return LOCAL_BINARY;
+  // an error here means "cloudflared" isn't on the PATH
+  return spawnSync("cloudflared", ["--version"], { stdio: "ignore" }).error ? null : "cloudflared";
+}
+
+// the release file for this server's os/cpu, or null when there's no plain
+// binary download for it
+function releaseFile() {
+  const files = {
+    linux: {
+      x64: "cloudflared-linux-amd64",
+      arm64: "cloudflared-linux-arm64",
+      arm: "cloudflared-linux-arm",
+      ia32: "cloudflared-linux-386",
+    },
+    win32: {
+      x64: "cloudflared-windows-amd64.exe",
+      ia32: "cloudflared-windows-386.exe",
+    },
+  };
+  return files[process.platform]?.[process.arch] ?? null;
+}
+
+async function downloadBinary() {
+  const file = releaseFile();
+  if (!file) {
+    throw new Error(
+      `cloudflared isn't installed on the server, and there's no download for ${process.platform}/${process.arch} - ` +
+        "get it from https://github.com/cloudflare/cloudflared/releases"
+    );
+  }
+
+  let res;
+  try {
+    res = await fetch(`${DOWNLOAD_URL}/${file}`, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+  } catch (err) {
+    throw new Error(
+      `couldn't download cloudflared (${err.cause?.code ?? err.name}) - can the server reach github.com?`
+    );
+  }
+  if (!res.ok || !res.body) throw new Error(`couldn't download cloudflared (http ${res.status}).`);
+
+  // write to a temp file and rename it, so a half-finished download is never run
+  const tmp = `${LOCAL_BINARY}.${process.pid}.tmp`;
+  try {
+    await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(tmp, { mode: 0o755 }));
+    fs.chmodSync(tmp, 0o755);
+    fs.renameSync(tmp, LOCAL_BINARY);
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw new Error(`couldn't download cloudflared (${err.code ?? err.cause?.code ?? err.name}).`);
+  }
+
+  // make sure it really runs on this machine before anything depends on it
+  const probe = spawnSync(LOCAL_BINARY, ["--version"], { stdio: "ignore" });
+  if (probe.error || probe.status !== 0) {
+    fs.rmSync(LOCAL_BINARY, { force: true });
+    throw new Error("the downloaded cloudflared won't run on this server.");
+  }
+  return LOCAL_BINARY;
+}
+
+let installing = null; // shared, so two quick tunnel commands only download it once
+
+async function ensureBinary(message) {
+  const found = findBinary();
+  if (found) return found;
+
+  // the download takes a few seconds, so say what's going on
+  if (releaseFile()) {
+    const notice = "cloudflared isn't installed on the server - downloading it now, this only happens once...";
+    await say(message, notice).catch(() => {});
+  }
+  installing ??= downloadBinary().finally(() => {
+    installing = null;
+  });
+  return installing;
+}
+
 // ===================== tunnel =====================
 // The running tunnel lives on `client.cloudflareTunnel`, not in a variable
 // here, so `#git push` reloading cogs doesn't lose track of the process.
 
-function startTunnel(client, port) {
-  // ./cloudflared in the bot folder wins, otherwise the system-wide one
-  const local = path.join(ROOT, "cloudflared");
+function startTunnel(client, port, binary) {
   const child = spawn(
-    fs.existsSync(local) ? local : "cloudflared",
+    binary,
     ["tunnel", "--no-autoupdate", "--url", `http://localhost:${port}`],
     { stdio: ["ignore", "ignore", "pipe"] }
   );
@@ -107,7 +196,12 @@ async function openTunnel(message, portArg, client) {
   let tunnel;
   let link;
   try {
-    tunnel = client.cloudflareTunnel || startTunnel(client, port || DEFAULT_PORT);
+    tunnel = client.cloudflareTunnel;
+    if (!tunnel) {
+      const binary = await ensureBinary(message);
+      // another tunnel command may have started one while this one was downloading
+      tunnel = client.cloudflareTunnel || startTunnel(client, port || DEFAULT_PORT, binary);
+    }
     link = await tunnel.ready;
   } catch (err) {
     if (tunnel?.stopped) return;
@@ -203,10 +297,8 @@ module.exports = {
       description:
         "`tunnel` dms you a public link to the server, `check` says if a site uses cloudflare, `stop` closes the tunnel",
       usage: "#cloudflare tunnel [port] | check <domain> | stop",
-      // Surfaces as separate chips (#cloudflare tunnel, #cloudflare check,
-      // #cloudflare stop) in the #help module listing, instead of one bare
-      // #cloudflare that hides what it actually does.
-      subcommands: ["tunnel", "check", "stop"],
+      // what #help's module page lists for this command instead of a bare "#cloudflare"
+      listAs: ["cloudflare tunnel", "cloudflare check example.com"],
       ownerOnly: true,
       async execute(message, args, client) {
         const [sub = "", value] = args;
